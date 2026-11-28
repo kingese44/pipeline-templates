@@ -1,0 +1,14 @@
+name: Reusable - hello
+
+on:
+  workflow_call:
+    inputs:
+      who:
+        type: string
+        required: true
+
+jobs:
+  say-hello:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Hello ${{ inputs.who }}, I was called from ${{ github.repository }}"
