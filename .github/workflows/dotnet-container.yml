@@ -27,6 +27,18 @@ on:
       context:
         type: string
         default: "."
+      gitops-repo:
+        type: string
+        default: ""
+      gitops-path:
+        type: string
+        default: ""
+      gitops-app-id:
+        type: string
+        default: ""
+    secrets:
+      gitops-app-private-key:
+        required: false
     outputs:
       digest:
         description: Image digest
@@ -74,3 +86,51 @@ jobs:
         env:
           IMAGE_REF: ${{ inputs.acr-name }}.azurecr.io/${{ inputs.image-name }}@${{ steps.build.outputs.digest }}
         run: cosign sign --yes "$IMAGE_REF"
+
+  gitops-bump:
+    needs: build
+    if: inputs.push-image && inputs.gitops-repo != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Derive GitOps repo name
+        id: names
+        env:
+          GITOPS_REPO: ${{ inputs.gitops-repo }}
+        run: echo "name=${GITOPS_REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Get short-lived GitHub App token
+        id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ inputs.gitops-app-id }}
+          private-key: ${{ secrets.gitops-app-private-key }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.names.outputs.name }}
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.gitops-repo }}
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Pin kustomization to the new digest
+        working-directory: ${{ inputs.gitops-path }}
+        env:
+          IMAGE: ${{ inputs.image-name }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          yq -i '(.images[] | select(.name == strenv(IMAGE))).digest = strenv(DIGEST)' kustomization.yaml
+          cat kustomization.yaml
+
+      - name: Commit and push
+        env:
+          SRC_SHA: ${{ github.sha }}
+          SRC_REPO: ${{ github.repository }}
+        run: |
+          git config user.name "pipeline-bot[bot]"
+          git config user.email "pipeline-bot[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && { echo "No change"; exit 0; }
+          git commit -m "deploy: ${SRC_REPO}@${SRC_SHA:0:7}"
+          git push
