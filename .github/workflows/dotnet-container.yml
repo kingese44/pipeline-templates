@@ -64,3 +64,13 @@ jobs:
           file: ${{ inputs.dockerfile }}
           push: ${{ inputs.push-image }}
           tags: ${{ inputs.acr-name }}.azurecr.io/${{ inputs.image-name }}:${{ github.sha }}
+
+      - name: Install cosign
+        if: inputs.push-image
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign image by digest
+        if: inputs.push-image
+        env:
+          IMAGE_REF: ${{ inputs.acr-name }}.azurecr.io/${{ inputs.image-name }}@${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE_REF"
